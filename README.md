@@ -26,11 +26,11 @@ git clone https://github.com/GoTendryl/theformsmanager.git
 cd theformsmanager
 python -m venv .venv
 .venv\Scripts\activate          # Linux or macOS: source .venv/bin/activate
-pip install --only-binary :all: --no-deps --require-hashes -r requirements.lock
+pip install --only-binary :all: --no-deps --require-hashes -r requirements/windows-py313.lock
 pip install --no-deps --no-build-isolation -e .
 ```
 
-`requirements.lock` was made for Python 3.13 on Windows. Other systems may need a few more packages.
+The lock file was made for Python 3.13 on Windows. Other systems may need a few more packages.
 
 The detector model (125 MB, Apache-2.0) is a separate download, and the program never fetches it for
 you. Get [ffdetr-1024.onnx](https://huggingface.co/docspring/ffdetr-onnx/resolve/c3b9239673fc09710f391b97be575aac85e496e1/ffdetr-1024.onnx)
@@ -65,8 +65,8 @@ Measured on 16 pages from 10 IRS forms, turned into simulated scans:
 | Labels judged correct | 574 of 681 (84%) |
 
 Treat these as optimistic. The labeling rules were tuned on these same forms, real scans are messier,
-and labels were scored by word overlap with each form's screen-reader text. To repeat the
-measurement, put the PDFs in `evals/data` and run `python evals/run.py fw9 fw7`.
+and labels were scored by word overlap with each form's screen-reader text. See
+[evals](./evals/README.md) for scores per form and how to repeat the measurement.
 
 ## Limits
 
@@ -83,11 +83,13 @@ measurement, put the PDFs in `evals/data` and run `python evals/run.py fw9 fw7`.
 ```bash
 pytest
 ruff check .
+python evals/run.py      # accuracy, compared with the last accepted scores
+python evals/clean.py    # remove generated files
 ```
 
 ## License
 
 Source-available under the [PolyForm Noncommercial License 1.0.0](./LICENSE.md). Commercial use needs
-separate permission. See [third-party notices](./THIRD_PARTY_NOTICES.md).
+separate permission. See [third-party notices](./docs/THIRD_PARTY_NOTICES.md).
 
 Required Notice: Copyright 2026 Nolan Cunningham (https://github.com/GoTendryl/theformsmanager.git)

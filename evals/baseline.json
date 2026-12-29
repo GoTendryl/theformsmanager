@@ -1,0 +1,114 @@
+{
+  "f1040 p1": {
+    "fields": 132,
+    "found": 130,
+    "extra": 15,
+    "labels_graded": 130,
+    "labels_correct": 92
+  },
+  "f1040 p2": {
+    "fields": 75,
+    "found": 75,
+    "extra": 13,
+    "labels_graded": 75,
+    "labels_correct": 65
+  },
+  "f2848 p1": {
+    "fields": 65,
+    "found": 56,
+    "extra": 10,
+    "labels_graded": 56,
+    "labels_correct": 45
+  },
+  "f2848 p2": {
+    "fields": 22,
+    "found": 22,
+    "extra": 6,
+    "labels_graded": 21,
+    "labels_correct": 17
+  },
+  "f4506t p1": {
+    "fields": 28,
+    "found": 27,
+    "extra": 8,
+    "labels_graded": 27,
+    "labels_correct": 13
+  },
+  "f8821 p1": {
+    "fields": 40,
+    "found": 39,
+    "extra": 11,
+    "labels_graded": 39,
+    "labels_correct": 37
+  },
+  "f8822 p1": {
+    "fields": 25,
+    "found": 25,
+    "extra": 6,
+    "labels_graded": 25,
+    "labels_correct": 23
+  },
+  "f9465 p1": {
+    "fields": 32,
+    "found": 32,
+    "extra": 4,
+    "labels_graded": 32,
+    "labels_correct": 32
+  },
+  "fss4 p1": {
+    "fields": 91,
+    "found": 90,
+    "extra": 6,
+    "labels_graded": 90,
+    "labels_correct": 89
+  },
+  "fw4 p1": {
+    "fields": 19,
+    "found": 19,
+    "extra": 2,
+    "labels_graded": 19,
+    "labels_correct": 14
+  },
+  "fw4 p4": {
+    "fields": 6,
+    "found": 6,
+    "extra": 0,
+    "labels_graded": 6,
+    "labels_correct": 6
+  },
+  "fw4 p5": {
+    "fields": 23,
+    "found": 23,
+    "extra": 1,
+    "labels_graded": 23,
+    "labels_correct": 20
+  },
+  "fw4 p6": {
+    "fields": 27,
+    "found": 27,
+    "extra": 0,
+    "labels_graded": 27,
+    "labels_correct": 22
+  },
+  "fw4 p7": {
+    "fields": 23,
+    "found": 23,
+    "extra": 0,
+    "labels_graded": 23,
+    "labels_correct": 20
+  },
+  "fw7 p1": {
+    "fields": 69,
+    "found": 65,
+    "extra": 16,
+    "labels_graded": 65,
+    "labels_correct": 60
+  },
+  "fw9 p1": {
+    "fields": 23,
+    "found": 23,
+    "extra": 1,
+    "labels_graded": 23,
+    "labels_correct": 19
+  }
+}

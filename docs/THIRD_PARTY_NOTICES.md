@@ -1,7 +1,7 @@
 # Third-party software
 
 The Forms Manager uses the packages below but does not include their code. Exact versions are in
-[requirements.lock](requirements.lock). Licenses are as declared on PyPI in December 2026.
+[windows-py313.lock](../requirements/windows-py313.lock). Licenses are as declared on PyPI in December 2026.
 
 | License | Packages |
 |---|---|
@@ -22,6 +22,10 @@ Development only: pytest, pluggy, iniconfig, ruff, setuptools (all MIT).
 - FFDetr form field detector by Joe Barrow, converted to ONNX by DocSpring. Apache-2.0.
   <https://huggingface.co/docspring/ffdetr-onnx>
 - PP-OCR text models by PaddlePaddle, included in the rapidocr package. Apache-2.0.
+
+**Test forms**
+
+- The PDFs in `evals/forms/public` are blank forms published by the US Internal Revenue Service.
 
 **Before distributing a bundled product**, review the notices inside the OpenCV and PDFium builds,
 which contain further third-party libraries under their own licenses.

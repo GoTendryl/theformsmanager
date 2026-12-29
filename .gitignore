@@ -8,9 +8,11 @@ build/
 
 # Forms, answers and filled output can hold personal data. Never commit them.
 *.pdf
+/evals/forms/private/
+# The only exception: blank forms that are free to share.
+!/evals/forms/public/*.pdf
 *.schema.json
 *answers*.json
 /work/
-/evals/data/
 /evals/out/
 *.onnx

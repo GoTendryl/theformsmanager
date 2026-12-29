@@ -39,6 +39,11 @@ class Detection:
     confidence: float
 
 
+def threads() -> int:
+    """CPU threads per model. Set FORMS_THREADS when running several processes; 0 means automatic."""
+    return int(os.environ.get("FORMS_THREADS", "0"))
+
+
 def model_path() -> Path:
     if override := os.environ.get("FORMS_MODEL"):
         return Path(override)
@@ -57,7 +62,9 @@ def _session(path: Path):
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != MODEL_SHA256:
         raise ModelNotFound(f"{path} is damaged or is not the expected model (checksum differs).")
-    return onnxruntime.InferenceSession(data, providers=["CPUExecutionProvider"])
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = threads()
+    return onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
 
 
 def iou(a: BBox, b: BBox) -> float:

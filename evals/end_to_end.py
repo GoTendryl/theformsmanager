@@ -1,11 +1,14 @@
-"""Run detect and fill with networking blocked on a scan, a flat digital PDF or a fillable PDF."""
+"""Run detect and fill with networking blocked, and save pictures of the result.
+
+Usage: python evals/end_to_end.py scan|flat|native FORM [PAGE], with PAGE counted from 0.
+"""
 
 import socket
 import sys
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
-from run import scan
+from run import form_path, scan
 
 from formsmanager.analyze import analyze
 from formsmanager.answers import questions
@@ -24,7 +27,8 @@ socket.getaddrinfo = blocked
 
 HERE = Path(__file__).parent
 mode, name, page = sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 0
-source, out = HERE / "data" / f"{name}.pdf", HERE / "out" / f"e2e_{mode}_{name}"
+source, out = form_path(name), HERE / "out" / f"e2e_{mode}_{name}"
+out.parent.mkdir(exist_ok=True)
 pdf = source
 if mode == "scan":
     pdf = Path(f"{out}.pdf")

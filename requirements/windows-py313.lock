@@ -1,5 +1,5 @@
 # Exact versions, wheels only. Install with:
-#   pip install --only-binary :all: --no-deps --require-hashes -r requirements.lock
+#   pip install --only-binary :all: --no-deps --require-hashes -r requirements/windows-py313.lock
 annotated-doc==0.0.7 \
     --hash=sha256:6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6
 annotated-types==0.8.0 \

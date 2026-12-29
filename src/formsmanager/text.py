@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .detect import threads
 from .pdf import PageGeometry, Word, clip, digital_words
 
 # Scans sometimes carry a stray digital stamp or page number; that is not a usable text layer.
@@ -18,7 +19,13 @@ MIN_DIGITAL_WORDS = 15
 def _engine():
     from rapidocr import RapidOCR
 
-    return RapidOCR(params={"Global.log_level": "error", "Global.return_word_box": True})
+    return RapidOCR(
+        params={
+            "Global.log_level": "error",
+            "Global.return_word_box": True,
+            "EngineConfig.onnxruntime.intra_op_num_threads": threads() or -1,
+        }
+    )
 
 
 def ocr_words(image: Image.Image) -> list[Word]:
