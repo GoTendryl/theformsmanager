@@ -1,43 +1,93 @@
 # The Forms Manager
 
-A brief 1–2 sentence overview explaining what **The Forms Manager** does and the problem it solves.
+Turns a flat PDF form into a list of questions, collects the answers, and writes them back onto the
+original form. It works on scans, digital PDFs and PDFs that are already fillable, and runs entirely
+on your own computer.
 
-## Features
-* **Feature 1:** Brief description
-* **Feature 2:** Brief description
-* **Feature 3:** Brief description
+## How it works
 
-## Tech Stack
-* **Language/Framework:** [e.g., Python, Node.js, React]
-* **Database/Storage:** [e.g., PostgreSQL, SQLite, Local JSON]
-
-## Getting Started
-
-### Prerequisites
-List anything a user needs installed before running your project:
-* [e.g., Python 3.12+ or Node.js 20+]
-
-### Installation
-1. Clone the repository:
-   ```bash
-   git clone https://github.com
-   cd theformsmanager
-   ```
-2. Install dependencies:
-   ```bash
-   # Example: pip install -r requirements.txt  OR  npm install
-   ```
-
-### Usage
-Show a quick example of how to start or use the software:
-```bash
-# Example: python main.py  OR  npm start
+```
+form.pdf -> detect -> form.schema.json -> ask -> answers.json -> fill -> filled.pdf
 ```
 
-## Roadmap / Status
-* [x] Initial repository setup
-* [ ] Core form management logic
-* [ ] User interface / CLI
+1. **Detect** finds the blanks, reads the text around them, and works out what each one asks.
+2. **Review.** Detection makes mistakes. Compare the numbered preview with the schema and correct the
+   schema by hand. You only do this once per form.
+3. **Ask**, or have your own program supply the answers as JSON.
+4. **Fill** draws the answers over the original page. Anything that does not fit is reported, never
+   cut off.
+
+## Setup
+
+Requires Python 3.11 or later.
+
+```bash
+git clone https://github.com/GoTendryl/theformsmanager.git
+cd theformsmanager
+python -m venv .venv
+.venv\Scripts\activate          # Linux or macOS: source .venv/bin/activate
+pip install --only-binary :all: --no-deps --require-hashes -r requirements.lock
+pip install --no-deps --no-build-isolation -e .
+```
+
+`requirements.lock` was made for Python 3.13 on Windows. Other systems may need a few more packages.
+
+The detector model (125 MB, Apache-2.0) is a separate download, and the program never fetches it for
+you. Get [ffdetr-1024.onnx](https://huggingface.co/docspring/ffdetr-onnx/resolve/c3b9239673fc09710f391b97be575aac85e496e1/ffdetr-1024.onnx)
+and save it as `.cache/formsmanager/ffdetr-1024.onnx` in your home folder, or set `FORMS_MODEL` to
+its location. Its checksum is verified when it loads.
+
+## Usage
+
+```bash
+forms detect form.pdf -o form.schema.json --preview preview.pdf
+forms ask form.schema.json -o answers.json
+forms fill form.pdf form.schema.json answers.json -o filled.pdf
+```
+
+To use your own interface, `forms questions form.schema.json` prints the questions as JSON. Answers
+are a JSON object of question id to value:
+
+```json
+{ "f1": "Ada Lovelace", "f7": true, "g1": "f4" }
+```
+
+Use text for blanks, true or false for single checkboxes, and the chosen option's id (or a list of
+ids) for groups. For alphabets the built-in font lacks, pass `--font` with a TrueType font.
+
+## Accuracy
+
+Measured on 16 pages from 10 IRS forms, turned into simulated scans:
+
+| | Result |
+|---|---|
+| Blanks found | 682 of 700 (97%) |
+| Labels judged correct | 574 of 681 (84%) |
+
+Treat these as optimistic. The labeling rules were tuned on these same forms, real scans are messier,
+and labels were scored by word overlap with each form's screen-reader text. To repeat the
+measurement, put the PDFs in `evals/data` and run `python evals/run.py fw9 fw7`.
+
+## Limits
+
+- Tables get approximate labels, and phone photos or badly skewed scans are not supported yet.
+- English only. Signatures are left for you to sign by hand.
+- **Only open PDFs you trust.** pypdf 7.4.2 has a known flaw, CVE-2026-156183, that lets a crafted
+  PDF use up memory. Upgrade when a fix is released, and do not accept uploads from strangers
+  until then.
+- Schemas, answers and filled forms are saved unencrypted. Git ignores the usual file names, but
+  check before you commit.
+
+## Development
+
+```bash
+pytest
+ruff check .
+```
 
 ## License
-This project is licensed under the [PolyForm Noncommercial License 1.0.0](./LICENSE.md).
+
+Source-available under the [PolyForm Noncommercial License 1.0.0](./LICENSE.md). Commercial use needs
+separate permission. See [third-party notices](./THIRD_PARTY_NOTICES.md).
+
+Required Notice: Copyright 2026 Nolan Cunningham (https://github.com/GoTendryl/theformsmanager.git)

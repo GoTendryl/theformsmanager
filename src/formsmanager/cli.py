@@ -1,0 +1,139 @@
+"""Command line: detect, questions, ask, fill."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from pydantic import ValidationError
+
+from .answers import AnswerError, load_answers, missing_required, questions
+from .schema import Form
+
+app = typer.Typer(
+    help="Turn flat PDF forms into questions, then fill in the answers.",
+    no_args_is_help=True,
+    # Tracebacks with local variables could print private answers.
+    pretty_exceptions_enable=False,
+)
+Input = Annotated[Path, typer.Argument(exists=True, dir_okay=False)]
+
+
+def _stop(message: str) -> typer.Exit:
+    typer.echo(message, err=True)
+    return typer.Exit(1)
+
+
+def _load(path: Path) -> Form:
+    try:
+        return Form.load(path)
+    except ValidationError as e:
+        lines = [f"  {'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()]
+        raise _stop(f"{path} is not a valid form schema:\n" + "\n".join(lines)) from None
+
+
+@app.command()
+def detect(
+    pdf: Input,
+    output: Annotated[Path | None, typer.Option("-o", "--output")] = None,
+    preview: Annotated[
+        Path | None, typer.Option(help="Also write a PDF with numbered blanks")
+    ] = None,
+    confidence: Annotated[float, typer.Option(min=0.05, max=0.95)] = 0.3,
+    ignore_native: Annotated[
+        bool, typer.Option(help="Look for blanks even if the PDF is already fillable")
+    ] = False,
+):
+    """Find the blanks in a form and what they ask."""
+    from .analyze import analyze
+    from .detect import ModelNotFound
+    from .preview import preview as write_preview
+
+    try:
+        form = analyze(pdf, confidence, ignore_native)
+    except ModelNotFound as e:
+        raise _stop(str(e)) from None
+    output = output or pdf.with_suffix(".schema.json")
+    form.save(output)
+    typer.echo(f"{len(form.fields)} blanks, {len(form.groups)} groups: {output}")
+    unsure = [f.id for f in form.fields if f.label_confidence < 0.5 or f.confidence < 0.5]
+    if unsure:
+        typer.echo(f"Check these first: {', '.join(unsure)}")
+    if preview:
+        write_preview(pdf, form, preview)
+        typer.echo(f"Preview: {preview}")
+
+
+@app.command("questions")
+def show_questions(schema: Input):
+    """Print the questions as JSON, for another program to ask."""
+    typer.echo(json.dumps(questions(_load(schema)), indent=2))
+
+
+@app.command()
+def ask(schema: Input, output: Annotated[Path, typer.Option("-o", "--output")]):
+    """Ask each question here. Stop at any time; run again to continue."""
+    form = _load(schema)
+    answers = load_answers(output) if output.exists() else {}
+    typer.echo("Press Enter to skip a question, or Ctrl+C to stop. Answers are saved as you go.")
+    for q in questions(form):
+        if q["id"] in answers:
+            continue
+        note = "  (label uncertain, check the preview)" if q["label_confidence"] < 0.5 else ""
+        typer.echo(f"\n[{q['id']}, page {q['page']}] {q['label'] or '(no label found)'}{note}")
+        answers[q["id"]] = _prompt(q)
+        output.write_text(json.dumps(answers, indent=2, ensure_ascii=False) + "\n", "utf-8")
+    typer.echo(f"\nSaved: {output}")
+
+
+def _prompt(q: dict):
+    options = q["options"]
+    for n, option in enumerate(options, 1):
+        typer.echo(f"  {n}. {option['label'] or option['id']}")
+    many = q["type"] == "choose_any"
+    hint = {"yes_no": "y/n", "choose_any": "numbers, separated by commas"}.get(
+        q["type"], "number" if options else q["type"]
+    )
+    while True:
+        reply = typer.prompt(hint, default="", show_default=False).strip()
+        if not reply:
+            return None
+        if q["type"] == "yes_no":
+            if reply.lower() in ("y", "yes", "n", "no"):
+                return reply.lower().startswith("y")
+        elif options:
+            picks = [p.strip() for p in reply.split(",")] if many else [reply]
+            if all(p.isdigit() and 1 <= int(p) <= len(options) for p in picks):
+                chosen = [options[int(p) - 1]["id"] for p in picks]
+                return chosen if many else chosen[0]
+        else:
+            return reply
+        typer.echo("Please answer using the choices shown.")
+
+
+@app.command()
+def fill(
+    pdf: Input,
+    schema: Input,
+    answers: Input,
+    output: Annotated[Path, typer.Option("-o", "--output")],
+    font: Annotated[Path | None, typer.Option(help="TrueType font for other alphabets")] = None,
+):
+    """Write the answers onto the form."""
+    from .fill import WrongForm
+    from .fill import fill as fill_pdf
+
+    form = _load(schema)
+    try:
+        values = load_answers(answers)
+        fill_pdf(pdf, form, values, output, font)
+        missing = missing_required(form, values)
+    except (AnswerError, WrongForm) as e:
+        raise _stop(f"Nothing was written:\n{e}") from None
+    typer.echo(f"Filled: {output}")
+    if missing:
+        typer.echo(f"Required but not answered: {', '.join(missing)}")
+    if by_hand := [f.id for f in form.fields if f.kind == "signature"]:
+        typer.echo(f"Sign by hand: {', '.join(by_hand)}")

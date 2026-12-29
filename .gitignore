@@ -1,0 +1,16 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# Forms, answers and filled output can hold personal data. Never commit them.
+*.pdf
+*.schema.json
+*answers*.json
+/work/
+/evals/data/
+/evals/out/
+*.onnx

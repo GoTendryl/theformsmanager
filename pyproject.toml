@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "formsmanager"
+version = "0.1.0"
+description = "Turn flat PDF forms into questions, then fill in the answers. Runs locally."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE.md"]
+dependencies = [
+    "numpy>=2",
+    "onnxruntime>=1.23",
+    "pillow>=11",
+    "pydantic>=2.11",
+    "pypdf>=6.1",
+    "pypdfium2>=5",
+    "rapidocr>=3.8",
+    "reportlab>=4.4",
+    "typer>=0.15",
+]
+
+[project.scripts]
+forms = "formsmanager.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.14"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+formsmanager = ["fonts/*"]
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
