@@ -32,6 +32,8 @@ def _engine():
 def ocr_words(image: Image.Image) -> list[Word]:
     result = _engine()(np.asarray(image.convert("RGB"))[:, :, ::-1])
     words = []
+    if not result.txts:  # On an empty page the result holds a placeholder, not a list.
+        return words
     for line in result.word_results or []:
         for text, _score, quad in line:
             xs, ys = [p[0] for p in quad], [p[1] for p in quad]

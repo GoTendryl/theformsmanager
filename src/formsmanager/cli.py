@@ -1,4 +1,4 @@
-"""Command line: detect, questions, ask, fill."""
+"""Command line: detect, questions, ask, fill, extract, serve."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from .answers import AnswerError, load_answers, missing_required, questions
 from .schema import Form
 
 app = typer.Typer(
-    help="Turn flat PDF forms into questions, then fill in the answers.",
+    help="Turn flat PDF forms into questions, then fill in the answers or read them back.",
     no_args_is_help=True,
     # Tracebacks with local variables could print private answers.
     pretty_exceptions_enable=False,
@@ -137,3 +137,85 @@ def fill(
         typer.echo(f"Required but not answered: {', '.join(missing)}")
     if by_hand := [f.id for f in form.fields if f.kind == "signature"]:
         typer.echo(f"Sign by hand: {', '.join(by_hand)}")
+
+
+@app.command()
+def extract(
+    completed: Input,
+    blank: Input,
+    schema: Input,
+    output: Annotated[Path | None, typer.Option("-o", "--output")] = None,
+):
+    """Read the typed values back out of a completed copy of BLANK."""
+    from .extract import extract as read_values
+    from .fill import WrongForm
+
+    try:
+        result = read_values(completed, blank, _load(schema))
+    except WrongForm as e:
+        raise _stop(str(e)) from None
+    output = output or completed.with_suffix(".values.json")
+    output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", "utf-8")
+
+    # Names and counts only: the values themselves may be private.
+    values = result["values"]
+    count = {s: sum(v["status"] == s for v in values) for s in ("read", "empty")}
+    typer.echo(f"{count['read']} values read, {count['empty']} left empty: {output}")
+    for sheet in result["pages"]:
+        if sheet["status"] != "read" or sheet["problems"]:
+            notes = ", ".join([*sheet["problems"]] or [sheet["status"]])
+            typer.echo(f"Page {sheet['page']}: {notes}")
+    if result["form"]["problems"]:
+        typer.echo(f"Form: {', '.join(result['form']['problems'])}")
+    if result["missing_pages"]:
+        typer.echo(f"Missing form pages: {', '.join(map(str, result['missing_pages']))}")
+    check = [v for v in values if v["problems"] and v["status"] != "page_missing"]
+    if check:
+        typer.echo("Check these by eye:")
+        for v in check:
+            typer.echo(f"  {v['key'] or v['id']}, page {v['page']}: {', '.join(v['problems'])}")
+    if not result["form"]["recognised"]:
+        raise _stop("No page matches this form.")
+
+
+@app.command()
+def serve(
+    schemas: Annotated[Path, typer.Argument(exists=True, file_okay=False)],
+    blanks: Annotated[Path, typer.Argument(exists=True, file_okay=False)],
+    data: Annotated[
+        Path, typer.Option(help="Folder for the imported copies and what was read; keep it private")
+    ] = Path("work/imports"),
+    port: Annotated[int, typer.Option(min=1024, max=65535)] = 8765,
+    app_folder: Annotated[Path, typer.Option("--app", help="The built app")] = Path(
+        "app/build/web"
+    ),
+    browser: Annotated[bool, typer.Option(help="Open the app when ready")] = True,
+):
+    """Run the import app on this computer, for the maps in SCHEMAS of the forms in BLANKS."""
+    import webbrowser
+
+    from .library import Library
+    from .server import Imports, Server
+
+    if not (app_folder / "index.html").is_file():
+        raise _stop(f"The app is not in {app_folder}. Build it first: see app/README.md.")
+    library = Library(schemas, blanks)
+    if not library.forms:
+        raise _stop("No map matches a blank form in those folders.")
+    if library.without_blank:
+        typer.echo(f"{len(library.without_blank)} maps left out: their blank form is not there.")
+    try:
+        server = Server(None, app_folder, port)
+    except OSError:
+        raise _stop(f"Port {port} is in use. Is the app already running? Try --port.") from None
+    server.imports = Imports(data, library, start=(schemas, blanks))
+    address = f"http://127.0.0.1:{port}"
+    typer.echo(f"{len(library.forms)} forms. Open {address}  (Ctrl+C to stop)")
+    if browser:
+        webbrowser.open(address)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        typer.echo("Stopped.")
+    finally:
+        server.imports.pool.shutdown(wait=False, cancel_futures=True)

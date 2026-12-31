@@ -150,8 +150,34 @@ def _char_box(text, i: int):
     return left, bottom, right, top
 
 
-def digital_words(path: str | Path, page: int, geometry: PageGeometry) -> list[Word]:
-    """Words from the page's own text layer. Empty for scans."""
+def digital_characters(
+    path: str | Path, page: int, geometry: PageGeometry
+) -> list[tuple[str, BBox] | None]:
+    """The page's own text layer, upright characters only. None marks a gap between words."""
+    out: list[tuple[str, BBox] | None] = []
+    with pdfium.PdfDocument(path) as doc:
+        text = doc[page].get_textpage()
+        shifted = _shifted_fonts(text)
+        for i in range(text.count_chars()):
+            code = pdfium.raw.FPDFText_GetUnicode(text, i)
+            if shifted and code != 32 and code < 0x60 and (shift := shifted.get(_font(text, i))):
+                code = 32 if code == 3 else code + shift
+            ch = chr(code)
+            if ch.isspace() or not ch.isprintable():
+                out.append(None)
+                continue
+            angle = math.degrees(pdfium.raw.FPDFText_GetCharAngle(text, i))
+            if abs((angle + geometry.rotation + 45) % 360 - 45) > 20:
+                out.append(None)  # Sideways margin text would only confuse the labels.
+                continue
+            box = geometry.from_user(_char_box(text, i))
+            out.append((LIGATURES.get(ch, ch) if shifted else ch, box))
+    return out
+
+
+def join_characters(
+    characters: list[tuple[str, BBox] | None], size: tuple[float, float]
+) -> list[Word]:
     words: list[Word] = []
     chars: list[str] = []
     boxes: list[BBox] = []
@@ -171,37 +197,48 @@ def digital_words(path: str | Path, page: int, geometry: PageGeometry) -> list[W
         chars.clear()
         boxes.clear()
 
-    with pdfium.PdfDocument(path) as doc:
-        text = doc[page].get_textpage()
-        shifted = _shifted_fonts(text)
-        for i in range(text.count_chars()):
-            code = pdfium.raw.FPDFText_GetUnicode(text, i)
-            if shifted and code != 32 and code < 0x60 and (shift := shifted.get(_font(text, i))):
-                code = 32 if code == 3 else code + shift
-            ch = chr(code)
-            if ch.isspace() or not ch.isprintable():
+    for character in characters:
+        if character is None:
+            flush()
+            continue
+        ch, box = character
+        if boxes:
+            last = boxes[-1]
+            height = max(last[3] - last[1], box[3] - box[1])
+            aspect = size[1] / size[0]
+            # Text placed by coordinates often has no space characters between words.
+            if (
+                abs(box[3] - last[3]) > height * 0.6
+                or not (-height * aspect < box[0] - last[2] < height * aspect * 0.5)
+                or (ch == "_") != (chars[-1] == "_")  # "(ii)____" is a word and a blank.
+            ):
                 flush()
-                continue
-            angle = math.degrees(pdfium.raw.FPDFText_GetCharAngle(text, i))
-            if abs((angle + geometry.rotation + 45) % 360 - 45) > 20:
-                flush()  # Sideways margin text would only confuse the labels.
-                continue
-            box = geometry.from_user(_char_box(text, i))
-            if boxes:
-                last = boxes[-1]
-                height = max(last[3] - last[1], box[3] - box[1])
-                aspect = geometry.size[1] / geometry.size[0]
-                # Text placed by coordinates often has no space characters between words.
-                if (
-                    abs(box[3] - last[3]) > height * 0.6
-                    or not (-height * aspect < box[0] - last[2] < height * aspect * 0.5)
-                    or (ch == "_") != (chars[-1] == "_")  # "(ii)____" is a word and a blank.
-                ):
-                    flush()
-            chars.append(LIGATURES.get(ch, ch) if shifted else ch)
-            boxes.append(box)
-        flush()
+        chars.append(ch)
+        boxes.append(box)
+    flush()
     return words
+
+
+def digital_words(path: str | Path, page: int, geometry: PageGeometry) -> list[Word]:
+    """Words from the page's own text layer. Empty for scans."""
+    return join_characters(digital_characters(path, page, geometry), geometry.size)
+
+
+def scan_resolution(path: str | Path, page: int) -> float | None:
+    """Dots per inch of the image that covers most of the page, or None if none does.
+
+    The text layer of such a page, if it has one, came from OCR and is not to be trusted.
+    """
+    with pdfium.PdfDocument(path) as doc:
+        sheet = doc[page]
+        area = sheet.get_width() * sheet.get_height()
+        for obj in sheet.get_objects([pdfium.raw.FPDF_PAGEOBJ_IMAGE], max_depth=3):
+            left, bottom, right, top = obj.get_bounds()
+            covered = (right - left) * (top - bottom)
+            if covered > 0.5 * area:
+                across, down = obj.get_px_size()
+                return 72 * math.sqrt(across * down / covered)
+    return None
 
 
 def _inherited(obj, key):

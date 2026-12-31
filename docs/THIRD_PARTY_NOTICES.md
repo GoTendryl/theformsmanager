@@ -23,6 +23,13 @@ Development only: pytest, pluggy, iniconfig, ruff, setuptools (all MIT).
   <https://huggingface.co/docspring/ffdetr-onnx>
 - PP-OCR text models by PaddlePaddle, included in the rapidocr package. Apache-2.0.
 
+**Import app**
+
+- The Roboto fonts in `app/fonts` are included in this repository. Copyright Google. Apache-2.0, see
+  [roboto_license.txt](../app/fonts/roboto_license.txt).
+- Built with Flutter and the Dart packages http and web (all BSD-3-Clause). A built app also contains
+  their code and the Skia drawing engine. Its `assets/NOTICES` file lists every license.
+
 **Test forms**
 
 - The PDFs in `evals/forms/public` are blank forms published by the US Internal Revenue Service.

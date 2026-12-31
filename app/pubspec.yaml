@@ -1,0 +1,30 @@
+name: forms_manager_app
+description: Import completed forms and check what was read.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.6.0
+  web: ^1.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    # Bundled so that the app never fetches its font from the internet.
+    - family: Roboto
+      fonts:
+        - asset: fonts/roboto-regular.ttf
+        - asset: fonts/roboto-medium.ttf
+          weight: 500
+        - asset: fonts/roboto-bold.ttf
+          weight: 700

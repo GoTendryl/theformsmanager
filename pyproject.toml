@@ -13,6 +13,7 @@ license-files = ["LICENSE.md"]
 dependencies = [
     "numpy>=2",
     "onnxruntime>=1.23",
+    "opencv-python-headless>=4.10",
     "pillow>=11",
     "pydantic>=2.11",
     "pypdf>=6.1",
