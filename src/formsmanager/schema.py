@@ -27,6 +27,9 @@ class FormField(_Strict):
     kind: Kind
     value_type: ValueType = "text"
     label: str = ""
+    key: str = Field(default="", description="Readable name, unique in the form, for programs")
+    context: str = Field(default="", description="Whose block this is in, such as 'Buyer 2'")
+    continues: str | None = Field(default=None, description="First line of a multi-line blank")
     group_id: str | None = None
     required: bool = False
     confidence: float = Field(default=1.0, ge=0, le=1, description="Is there a field here?")
@@ -53,6 +56,7 @@ class Group(_Strict):
 
     id: str
     label: str = ""
+    key: str = ""
     exclusive: bool = Field(default=False, description="Only one box may be ticked")
     label_confidence: float = Field(default=1.0, ge=0, le=1)
 
@@ -71,8 +75,14 @@ class Form(_Strict):
         duplicates = {i for i in ids if ids.count(i) > 1}
         if duplicates:
             raise ValueError(f"duplicate ids: {sorted(duplicates)}")
+        keys = [x.key for x in (*self.fields, *self.groups) if x.key]
+        if len(keys) != len(set(keys)):
+            raise ValueError(f"duplicate keys: {sorted({k for k in keys if keys.count(k) > 1})}")
         groups = {g.id for g in self.groups}
+        fields = {f.id for f in self.fields}
         for f in self.fields:
+            if f.continues is not None and f.continues not in fields:
+                raise ValueError(f"field {f.id}: continues unknown field {f.continues}")
             if f.page >= self.page_count:
                 raise ValueError(f"field {f.id}: page {f.page} is past the end of the form")
             if f.group_id is not None and f.group_id not in groups:

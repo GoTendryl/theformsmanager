@@ -337,7 +337,7 @@ def value_type(label: str) -> str:
         ("ein", r"employer identification n|\bein\b"),
         ("email", r"e-?mail"),
         ("phone", r"\b(tele)?phone\b|\bfax\b"),
-        ("date", r"\bdate\b|\bdob\b|mm/dd"),
+        ("date", r"\bdated?\b|\bdob\b|mm/dd"),
         ("number", r"\bamount\b|\btotal\b"),
     ):
         if re.search(pattern, head):

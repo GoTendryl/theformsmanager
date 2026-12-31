@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 from .detect import threads
+from .marks import garbled
 from .pdf import PageGeometry, Word, clip, digital_words
 
 # Scans sometimes carry a stray digital stamp or page number; that is not a usable text layer.
@@ -49,4 +50,5 @@ def ocr_words(image: Image.Image) -> list[Word]:
 
 def read_words(path: str | Path, page: int, geometry: PageGeometry, image: Image.Image):
     words = digital_words(path, page, geometry)
-    return words if len(words) >= MIN_DIGITAL_WORDS else ocr_words(image)
+    usable = len(words) >= MIN_DIGITAL_WORDS and not garbled(words)
+    return words if usable else ocr_words(image)

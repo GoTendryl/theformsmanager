@@ -115,6 +115,38 @@ def _draw_text(
     return None
 
 
+def _flow(
+    values: list[tuple[FormField, str | bool]],
+    form: Form,
+    font: str,
+    sizes: list[tuple[float, float]],
+) -> list[tuple[FormField, str | bool]]:
+    """Carry a long answer onto the lines printed below its blank for that purpose."""
+    answered = {f.id for f, _ in values}
+    out: list[tuple[FormField, str | bool]] = []
+    for f, value in values:
+        lines = [f] + [g for g in form.fields if g.continues == f.id and g.id not in answered]
+        if f.kind != "text" or len(lines) == 1 or not _supported(str(value), font):
+            out.append((f, value))
+            continue
+        words = str(value).split()
+        for size in (10, 9, 8, 7, 6):
+            rest, parts = words, []
+            for line in lines:
+                width = (line.bbox[2] - line.bbox[0]) * sizes[line.page][0] - 2 * PADDING
+                n = len(rest)
+                while n and pdfmetrics.stringWidth(" ".join(rest[:n]), font, size) > width:
+                    n -= 1
+                parts.append((line, " ".join(rest[:n])))
+                rest = rest[n:]
+            if not rest:
+                out += [(line, text) for line, text in parts if text]
+                break
+        else:
+            out.append((f, value))  # Too long even so; drawing it reports the problem.
+    return out
+
+
 def _draw_check(canvas: Canvas, field: FormField, w: float, h: float) -> None:
     x0, y0, x1, y1 = field.bbox
     cx, cy = (x0 + x1) / 2 * w, (1 - (y0 + y1) / 2) * h
@@ -168,6 +200,7 @@ def fill(
         if f.kind == "text" and f.max_length and len(v) > f.max_length:
             problems.append(f"{f.id}: is longer than the {f.max_length} characters allowed")
     drawn = [(f, v) for f, v in values if f.source != "native"]
+    drawn = _flow(drawn, form, font_name, [PageGeometry.of(p).size for p in writer.pages])
 
     for number in sorted({f.page for f, _ in drawn}):
 

@@ -6,6 +6,7 @@ its origin at the bottom left, ignores page rotation, and may be offset by the c
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import math
 import re
@@ -106,6 +107,49 @@ def render(path: str | Path, page: int, dpi: int = 200, annotations: bool = True
         )
 
 
+def _font(text, i: int) -> int | None:
+    obj = pdfium.raw.FPDFText_GetTextObject(text, i)
+    font = pdfium.raw.FPDFTextObj_GetFont(obj) if obj else None
+    return ctypes.cast(font, ctypes.c_void_p).value if font else None
+
+
+def _shifted_fonts(text) -> dict[int, int]:
+    """Fonts whose text comes back as glyph numbers, with the shift that turns it into letters.
+
+    This happens when a font was saved without a Unicode map. Glyphs usually keep the alphabet's
+    order, so one constant repairs all of them. The space, glyph 3, gives such fonts away.
+    """
+    every = [pdfium.raw.FPDFText_GetUnicode(text, i) for i in range(text.count_chars())]
+    if 3 not in every:
+        return {}
+    codes: dict[int, list[int]] = {}
+    for i, code in enumerate(every):
+        if code not in (10, 13, 32) and (font := _font(text, i)) is not None:
+            codes.setdefault(font, []).append(code)
+    shifts = {}
+    for font, used in codes.items():
+        total, used = len(used), [c for c in used if c < 0x60]
+        if 3 in used and len(set(used)) > 12 and len(used) > 0.95 * total:
+            shifts[font] = max(range(24, 33), key=lambda s: sum(chr(c + s) in COMMON for c in used))
+    return shifts
+
+
+COMMON = frozenset("etaoinsrhl")
+LIGATURES = {"\u0182": "fi", "\xc4": "fi"}
+
+
+def _char_box(text, i: int):
+    """The character's line box. Some fonts declare absurd heights, so those are rebuilt."""
+    left, bottom, right, top = text.get_charbox(i, loose=True)
+    tight = text.get_charbox(i)
+    if top - bottom > 30 and top - bottom > 4 * max(4.0, tight[3] - tight[1]):
+        x, y = ctypes.c_double(), ctypes.c_double()
+        if pdfium.raw.FPDFText_GetCharOrigin(text, i, x, y):
+            em = max(8.0, min(14.0, right - left if right - left > 8 else 11.0))
+            return left, y.value - 0.22 * em, right, y.value + 0.78 * em
+    return left, bottom, right, top
+
+
 def digital_words(path: str | Path, page: int, geometry: PageGeometry) -> list[Word]:
     """Words from the page's own text layer. Empty for scans."""
     words: list[Word] = []
@@ -129,8 +173,12 @@ def digital_words(path: str | Path, page: int, geometry: PageGeometry) -> list[W
 
     with pdfium.PdfDocument(path) as doc:
         text = doc[page].get_textpage()
+        shifted = _shifted_fonts(text)
         for i in range(text.count_chars()):
-            ch = chr(pdfium.raw.FPDFText_GetUnicode(text, i))
+            code = pdfium.raw.FPDFText_GetUnicode(text, i)
+            if shifted and code != 32 and code < 0x60 and (shift := shifted.get(_font(text, i))):
+                code = 32 if code == 3 else code + shift
+            ch = chr(code)
             if ch.isspace() or not ch.isprintable():
                 flush()
                 continue
@@ -138,17 +186,19 @@ def digital_words(path: str | Path, page: int, geometry: PageGeometry) -> list[W
             if abs((angle + geometry.rotation + 45) % 360 - 45) > 20:
                 flush()  # Sideways margin text would only confuse the labels.
                 continue
-            box = geometry.from_user(text.get_charbox(i, loose=True))
+            box = geometry.from_user(_char_box(text, i))
             if boxes:
                 last = boxes[-1]
                 height = max(last[3] - last[1], box[3] - box[1])
                 aspect = geometry.size[1] / geometry.size[0]
                 # Text placed by coordinates often has no space characters between words.
-                if abs(box[3] - last[3]) > height * 0.6 or not (
-                    -height * aspect < box[0] - last[2] < height * aspect * 0.5
+                if (
+                    abs(box[3] - last[3]) > height * 0.6
+                    or not (-height * aspect < box[0] - last[2] < height * aspect * 0.5)
+                    or (ch == "_") != (chars[-1] == "_")  # "(ii)____" is a word and a blank.
                 ):
                     flush()
-            chars.append(ch)
+            chars.append(LIGATURES.get(ch, ch) if shifted else ch)
             boxes.append(box)
         flush()
     return words

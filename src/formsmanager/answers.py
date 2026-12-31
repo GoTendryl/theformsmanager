@@ -34,11 +34,12 @@ def questions(form: Form) -> list[dict]:
             out.append(
                 {
                     "id": g.id,
+                    "key": g.key,
                     "label": g.label,
                     "type": "choose_one" if g.exclusive else "choose_any",
                     "page": f.page + 1,
                     "required": any(m.required for m in members),
-                    "options": [{"id": m.id, "label": m.label} for m in members],
+                    "options": [{"id": m.id, "key": m.key, "label": m.label} for m in members],
                     "label_confidence": g.label_confidence,
                 }
             )
@@ -46,6 +47,7 @@ def questions(form: Form) -> list[dict]:
             out.append(
                 {
                     "id": f.id,
+                    "key": f.key,
                     "label": f.label,
                     "type": "yes_no" if f.kind == "checkbox" else f.value_type,
                     "page": f.page + 1,
@@ -65,19 +67,29 @@ def load_answers(path: str | Path) -> Answers:
 
 
 def resolve(form: Form, answers: Answers) -> list[tuple[FormField, str | bool]]:
-    """Turn answers into a value per field, or raise listing every problem at once."""
+    """Turn answers into a value per field, or raise listing every problem at once.
+
+    Answers may be given by id or by key. Ids win if a form has a key that looks like one.
+    """
     fields = {f.id: f for f in form.fields}
     groups = {g.id: g for g in form.groups}
     values: dict[str, str | bool] = {}
     problems = []
+    by_key = {x.key: x.id for x in [*form.fields, *form.groups] if x.key}
+    asked: dict[str, str] = {}
 
-    for key, value in answers.items():
+    for name, value in answers.items():
         if value is None or value == "" or value == []:
             continue
+        key = name if name in fields or name in groups else by_key.get(name, name)
+        if key in asked:
+            problems.append(f"{name}: the same blank is also answered as {asked[key]}")
+            continue
+        asked[key] = name
         if key in groups:
             members = form.members(key)
             for choice in value if isinstance(value, list) else [value]:
-                match = [m for m in members if m.id == choice] or [
+                match = [m for m in members if choice in (m.id, m.key)] or [
                     m for m in members if m.label.casefold() == str(choice).casefold()
                 ]
                 if len(match) == 1:

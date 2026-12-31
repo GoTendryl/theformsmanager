@@ -53,7 +53,8 @@ are a JSON object of question id to value:
 ```
 
 Use text for blanks, true or false for single checkboxes, and the chosen option's id (or a list of
-ids) for groups. For alphabets the built-in font lacks, pass `--font` with a TrueType font.
+ids) for groups. Each question also has a readable `key`, such as `purchase_price`, which works in place
+of its id. For alphabets the built-in font lacks, pass `--font` with a TrueType font.
 
 ## Accuracy
 
