@@ -1,0 +1,12 @@
+#!/bin/sh
+# "flutter run" also starts what reads the forms. Everything else goes straight to Flutter.
+here=$(cd "$(dirname "$0")" && pwd)
+python="$here/../.venv/Scripts/python.exe"
+[ -x "$python" ] || python="$here/../.venv/bin/python"
+if [ "$1" = run ] && [ -x "$python" ]; then
+  script="$here/flutter_run.py"
+  command -v cygpath >/dev/null && script=$(cygpath -m "$script")
+  exec "$python" "$script" "$@"
+fi
+rest=$(printf %s "$PATH" | tr ':' '\n' | while read -r p; do [ "$(cd "$p" 2>/dev/null && pwd)" = "$here" ] || printf '%s:' "$p"; done)
+PATH=${rest%:} exec flutter "$@"

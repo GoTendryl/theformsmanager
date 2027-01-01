@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -189,30 +190,72 @@ def serve(
     app_folder: Annotated[Path, typer.Option("--app", help="The built app")] = Path(
         "app/build/web"
     ),
+    client_folder: Annotated[
+        Path | None,
+        typer.Option(
+            "--client",
+            exists=True,
+            file_okay=False,
+            help="Folder with a client's columns.json and mappings, to make records for that client",
+        ),
+    ] = None,
     browser: Annotated[bool, typer.Option(help="Open the app when ready")] = True,
+    flutter_run: Annotated[
+        str | None,
+        typer.Option(
+            hidden=True,
+            help="Used by tool/flutter_run.py: where Flutter serves the app. Stops with its input.",
+        ),
+    ] = None,
 ):
     """Run the import app on this computer, for the maps in SCHEMAS of the forms in BLANKS."""
+    import threading
     import webbrowser
 
+    from .client import BadMapping, Client
     from .library import Library
     from .server import Imports, Server
 
-    if not (app_folder / "index.html").is_file():
+    if not flutter_run and not (app_folder / "index.html").is_file():
         raise _stop(f"The app is not in {app_folder}. Build it first: see app/README.md.")
     library = Library(schemas, blanks)
     if not library.forms:
         raise _stop("No map matches a blank form in those folders.")
     if library.without_blank:
         typer.echo(f"{len(library.without_blank)} maps left out: their blank form is not there.")
+    client = Client(client_folder, library) if client_folder else None
+    for form in client.forms() if client else ():
+        try:
+            client.load(form)
+            typer.echo(f"Client mapping for {form}: ready.")
+        except BadMapping as e:
+            typer.echo(f"Client mapping for {form} needs fixing:", err=True)
+            typer.echo("\n".join(f"  {p}" for p in e.problems), err=True)
     try:
-        server = Server(None, app_folder, port)
+        server = Server(None, app_folder, port, flutter_run)
     except OSError:
         raise _stop(f"Port {port} is in use. Is the app already running? Try --port.") from None
-    server.imports = Imports(data, library, start=(schemas, blanks))
+    if flutter_run:
+        # Moved out of the way before the process that reads the forms is started. On Windows that
+        # one would otherwise get the same input, and hang for as long as it is waited on here.
+        starter = os.dup(0)
+        with open(os.devnull) as nothing:
+            os.dup2(nothing.fileno(), 0)
+    server.imports = Imports(data, library, start=(schemas, blanks), client=client)
     address = f"http://127.0.0.1:{port}"
-    typer.echo(f"{len(library.forms)} forms. Open {address}  (Ctrl+C to stop)")
-    if browser:
-        webbrowser.open(address)
+    if flutter_run:
+        typer.echo(f"{len(library.forms)} forms.")
+
+        def stop_with_starter() -> None:
+            while os.read(starter, 1024):  # Ends when what started this is gone, however it ended.
+                pass
+            server.shutdown()
+
+        threading.Thread(target=stop_with_starter, daemon=True).start()
+    else:
+        typer.echo(f"{len(library.forms)} forms. Open {address}  (Ctrl+C to stop)")
+        if browser:
+            webbrowser.open(address)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

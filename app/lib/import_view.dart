@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import 'client_view.dart';
 import 'entry_tile.dart';
 import 'models.dart';
 import 'page_view.dart';
@@ -23,20 +25,106 @@ class _ImportViewState extends State<ImportView> {
   Shown? _shown;
   String _query = '';
   final _search = TextEditingController();
+  final _keys = FocusNode(debugLabel: 'values');
+  final _sideways = ScrollController(); // Along the enlarged writing of the chosen value.
   String? _entryId;
   int _page = 1;
   bool _onPage = false; // On a narrow screen: the page instead of the list.
 
   Entry? get _entry => widget.item.result?.entries.where((e) => e.id == _entryId).firstOrNull;
 
-  void _select(Entry entry) => setState(() {
-    _entryId = entry.id;
-    _page = entry.page ?? _page;
-  });
+  void _select(Entry entry) {
+    final left = _entry;
+    if (left != null && left.id != entry.id) {
+      final draft = widget.store.draft(widget.item, left);
+      if (draft != null && !draft.changed) widget.store.dropDraft(widget.item, left);
+    }
+    setState(() {
+      _entryId = entry.id;
+      _page = entry.page ?? _page;
+    });
+    // While something is being typed, its own box has the keys.
+    if (widget.store.draft(widget.item, entry) == null) _keys.requestFocus();
+  }
+
+  /// Checking without the mouse. Only while no text box or button has the focus.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (!node.hasPrimaryFocus || event is KeyUpEvent) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isMetaPressed || keyboard.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    final result = widget.item.result;
+    if (result == null) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final step = switch (key) {
+      LogicalKeyboardKey.arrowDown => 1,
+      LogicalKeyboardKey.arrowUp => -1,
+      _ => 0,
+    };
+    if (step != 0) {
+      final listed = _listed(result);
+      final at = listed.indexWhere((e) => e.id == _entryId);
+      final to = at < 0 ? (step > 0 ? 0 : listed.length - 1) : at + step;
+      if (to >= 0 && to < listed.length) _select(listed[to]);
+      return KeyEventResult.handled;
+    }
+    final along = switch (key) {
+      LogicalKeyboardKey.arrowRight => 1,
+      LogicalKeyboardKey.arrowLeft => -1,
+      _ => 0,
+    };
+    if (along != 0 && _sideways.hasClients) {
+      final at = _sideways.positions.last;
+      at.animateTo(
+        (at.pixels + along * at.viewportDimension * 0.6).clamp(0, at.maxScrollExtent),
+        duration: const Duration(milliseconds: 150),
+        curve: Curves.easeOut,
+      );
+      return KeyEventResult.handled;
+    }
+    final entry = _entry;
+    // Held down, Enter must not run through the whole list.
+    if (entry == null || widget.item.approved || event is KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final store = widget.store;
+    Future<void> act(Future<bool> change) async {
+      if (await change) _done(entry);
+    }
+
+    final number = int.tryParse(event.character ?? '') ?? 0;
+    // Text has its own box for the keys, so an open draft here is a choice between boxes.
+    if (store.draft(widget.item, entry) case final draft?) {
+      if (key == LogicalKeyboardKey.escape) {
+        store.dropDraft(widget.item, entry);
+      } else if (key == LogicalKeyboardKey.enter && draft.ready) {
+        act(store.correct(entry, draft.answer));
+      } else if (number >= 1 && number <= entry.options.length) {
+        store.toggle(draft, entry.options[number - 1].value);
+      } else {
+        return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter && entry.toCheck && entry.canApprove) {
+      act(store.approve(entry));
+    } else if ((key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.keyE) &&
+        entry.answer != Answer.none) {
+      store.edit(widget.item, entry);
+    } else if (number >= 1 && number <= entry.suggestions.length) {
+      act(store.correct(entry, entry.suggestions[number - 1]));
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
 
   @override
   void dispose() {
     _search.dispose();
+    _keys.dispose();
+    _sideways.dispose();
     super.dispose();
   }
 
@@ -110,6 +198,7 @@ class _ImportViewState extends State<ImportView> {
             ),
           ),
           if (item.result != null) ...[_approval(item), const SizedBox(width: 8)],
+          if (item.hasMapping && item.approved) _clientRecord(item),
           if (item.status == ImportStatus.read)
             IconButton(
               onPressed: () => widget.store.saveValues(item),
@@ -130,6 +219,14 @@ class _ImportViewState extends State<ImportView> {
         ],
       ),
     );
+  }
+
+  Widget _clientRecord(Import item) {
+    void show() => ClientView.show(context, widget.store, item);
+    const icon = Icon(Icons.assignment_outlined);
+    return MediaQuery.sizeOf(context).width < 900
+        ? IconButton(onPressed: show, tooltip: 'Client record', icon: icon)
+        : FilledButton.icon(onPressed: show, icon: icon, label: const Text('Client record'));
   }
 
   Widget _approval(Import item) {
@@ -154,6 +251,7 @@ class _ImportViewState extends State<ImportView> {
 
   Future<void> _approveForm() async {
     final notices = widget.item.result!.notices;
+    final unsaved = widget.store.unsaved(widget.item);
     final sure = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -162,6 +260,10 @@ class _ImportViewState extends State<ImportView> {
           child: Text(
             [
               ...notices,
+              if (unsaved > 0)
+                unsaved == 1
+                    ? 'One change you made is not saved, and will be lost.'
+                    : '$unsaved changes you made are not saved, and will be lost.',
               'All its values will count as checked, including those that were not marked. '
                   'You can reopen it later.',
             ].join('\n\n'),
@@ -220,7 +322,12 @@ class _ImportViewState extends State<ImportView> {
     builder: (context, size) {
       final wide = size.maxWidth >= 760;
       final entry = _entry;
-      final list = _values(result, wide);
+      final list = Focus(
+        focusNode: _keys,
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: _values(result, wide),
+      );
       final page = PagePane(
         url: (n) => widget.store.api.pageUrl(widget.item.id, n),
         count: result.pageCount,
@@ -291,6 +398,7 @@ class _ImportViewState extends State<ImportView> {
 
   Widget _tile(Entry entry, {required bool wide}) => EntryTile(
     widget.store,
+    widget.item,
     entry,
     key: ValueKey(entry.id),
     selected: entry.id == _entryId,
@@ -299,12 +407,14 @@ class _ImportViewState extends State<ImportView> {
       _select(entry);
       if (!wide && entry.page != null) setState(() => _onPage = true);
     },
-    onDone: () => _next(entry),
+    sideways: entry.id == _entryId ? _sideways : null,
+    onDone: ({required next}) => next ? _done(entry) : _keys.requestFocus(),
   );
 
   /// Go on to the next value to check, starting after the one just done.
-  void _next(Entry done) {
+  void _done(Entry done) {
     if (!mounted || widget.store.open?.id != widget.item.id) return;
+    _keys.requestFocus();
     // From the store, as this widget has not been given the change yet.
     final all = widget.store.open?.result?.entries ?? const <Entry>[];
     final at = all.indexWhere((e) => e.id == done.id);
@@ -320,18 +430,21 @@ class _ImportViewState extends State<ImportView> {
     }
   }
 
+  /// The values in the list now.
+  List<Entry> _listed(Result result) => switch (_shown) {
+    Shown.toCheck => result.entries.where((e) => e.toCheck),
+    Shown.filled => result.entries.where((e) => !e.empty && !e.pageMissing),
+    Shown.reviewed => result.entries.where((e) => e.review != Review.none),
+    _ => result.entries,
+  }.where((e) => e.matches(_query)).toList();
+
   Widget _values(Result result, bool wide) {
     final all = result.entries;
     final check = all.where((e) => e.toCheck).toList();
     final reviewed = all.where((e) => e.review != Review.none).toList();
     final filled = all.where((e) => !e.empty && !e.pageMissing).toList();
     final shown = _shown ??= check.isEmpty ? Shown.filled : Shown.toCheck;
-    final entries = switch (shown) {
-      Shown.toCheck => check,
-      Shown.filled => filled,
-      Shown.reviewed => reviewed,
-      Shown.all => all,
-    }.where((e) => e.matches(_query)).toList();
+    final entries = _listed(result);
     return Column(
       children: [
         Padding(
@@ -364,6 +477,7 @@ class _ImportViewState extends State<ImportView> {
                   ChoiceChip(
                     label: Text(label),
                     showCheckmark: false,
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 2),
                     selected: shown == value,
                     onSelected: (_) => setState(() => _shown = value),
                   ),
@@ -396,6 +510,15 @@ class _ImportViewState extends State<ImportView> {
                   ),
                 ),
         ),
+        if (wide && !widget.item.approved && entries.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+            child: Text(
+              'Keys: up and down to move, Enter to approve or save, E to correct, Esc to cancel, '
+              'numbers to pick another reading or a box',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
       ],
     );
   }

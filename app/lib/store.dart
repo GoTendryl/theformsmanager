@@ -1,10 +1,55 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import 'api.dart';
 import 'files.dart';
 import 'models.dart';
+
+/// A correction that is being made and not saved yet.
+class Draft {
+  Draft(this.entry)
+    : text = TextEditingController(
+        text: entry.answer == Answer.text ? entry.current.firstOrNull as String? : null,
+      ),
+      chosen = _first(entry);
+
+  final Entry entry;
+  final TextEditingController text;
+
+  /// The chosen options.
+  Set<Object?> chosen;
+
+  /// With one allowed, it starts empty unless exactly one was marked.
+  static Set<Object?> _first(Entry entry) => switch (entry.answer) {
+    Answer.one => switch (entry.current.toList()) {
+      [final one] when entry.options.any((o) => o.value == one) => {one},
+      [] when entry.empty => {null},
+      _ => {},
+    },
+    _ => {...entry.current},
+  };
+
+  bool get changed => entry.answer == Answer.text
+      ? text.text != (entry.current.firstOrNull ?? '')
+      : !setEquals(chosen, _first(entry));
+
+  /// Choose an option, or take it back if several are allowed.
+  void toggle(Object? option) => chosen = entry.answer != Answer.any
+      ? {option}
+      : chosen.contains(option)
+      ? chosen.difference({option})
+      : {...chosen, option};
+
+  bool get ready => entry.answer != Answer.one || chosen.length == 1;
+
+  Object? get answer => switch (entry.answer) {
+    Answer.text => text.text,
+    Answer.any => chosen.toList(),
+    _ => chosen.single,
+  };
+}
 
 /// Everything the screens show, and everything a user can do.
 class Store extends ChangeNotifier {
@@ -36,6 +81,9 @@ class Store extends ChangeNotifier {
   /// The chosen import, with its result once that has arrived.
   Import? open;
 
+  /// By import and value. Kept while the user looks at something else.
+  final _drafts = <(String, String), Draft>{};
+
   /// Shown until dismissed.
   List<String> messages = [];
 
@@ -66,8 +114,31 @@ class Store extends ChangeNotifier {
     if (id != null) await _try(() => _load(id));
   }
 
+  Draft? draft(Import item, Entry entry) => _drafts[(item.id, entry.id)];
+
+  /// Changes that were typed or chosen but not saved.
+  int unsaved(Import item) =>
+      _drafts.entries.where((d) => d.key.$1 == item.id && d.value.changed).length;
+
+  void edit(Import item, Entry entry) {
+    _drafts.putIfAbsent((item.id, entry.id), () => Draft(entry));
+    _tell();
+  }
+
+  void toggle(Draft draft, Object? option) {
+    draft.toggle(option);
+    _tell();
+  }
+
+  void dropDraft(Import item, Entry entry) {
+    if (_drafts.remove((item.id, entry.id)) != null) _tell();
+  }
+
+  void _dropDrafts(String id) => _drafts.removeWhere((key, _) => key.$1 == id);
+
   Future<void> readAs(Import item, String form) => _try(() async {
     await api.readAs(item.id, form);
+    _dropDrafts(item.id);
     await _refresh();
   });
 
@@ -75,11 +146,18 @@ class Store extends ChangeNotifier {
   Future<bool> correct(Entry entry, Object? answer) => _review(entry, 'correct', answer);
   Future<bool> undo(Entry entry) => _review(entry, 'undo');
 
-  Future<bool> _review(Entry entry, String action, [Object? answer]) =>
-      _change((item) => api.review(item, entry.id, action, answer));
+  Future<bool> _review(Entry entry, String action, [Object? answer]) => _change((item) async {
+    final now = await api.review(item, entry.id, action, answer);
+    _drafts.remove((item.id, entry.id));
+    return now;
+  });
 
   /// Approve the open form as a whole, or reopen it.
-  Future<bool> approveForm(bool approved) => _change((item) => api.approve(item, approved));
+  Future<bool> approveForm(bool approved) => _change((item) async {
+    final now = await api.approve(item, approved);
+    _dropDrafts(item.id);
+    return now;
+  });
 
   /// One change at a time, so that a double click does nothing twice. True if it was made.
   Future<bool> _change(Future<Import> Function(Import) act) async {
@@ -101,11 +179,13 @@ class Store extends ChangeNotifier {
 
   Future<void> delete(Import item) => _try(() async {
     await api.delete(item.id);
+    _dropDrafts(item.id);
     if (open?.id == item.id) open = null;
     await _refresh();
   });
 
   void saveValues(Import item) => files.save(api.valuesUrl(item.id));
+  void saveRecord(Import item) => files.save(api.recordUrl(item.id));
 
   void dismissMessages() {
     messages = [];

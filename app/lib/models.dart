@@ -1,6 +1,8 @@
 /// What the server sends, and how it is put into words.
 library;
 
+import 'dart:convert';
+
 typedef Json = Map<String, dynamic>;
 
 /// Left, top, right and bottom, as fractions of the page.
@@ -29,6 +31,7 @@ class Import {
       error = j['error'],
       toCheck = j['counts']?['check'] ?? 0,
       approved = j['approved'] != null,
+      hasMapping = j['has_mapping'] == true,
       status = switch (j['status']) {
         'read' => ImportStatus.read,
         'choose_form' => ImportStatus.chooseForm,
@@ -46,6 +49,9 @@ class Import {
 
   /// Approved as a whole, so nothing in it can be changed until it is reopened.
   final bool approved;
+
+  /// Whether a client's record can be made from this form.
+  final bool hasMapping;
   final ImportStatus status;
 
   /// Only there when one import is asked for, and only once it has been read.
@@ -62,6 +68,72 @@ class Import {
   String get errorText => error == 'not_a_readable_pdf'
       ? 'The PDF is damaged or locked with a password.'
       : 'Something went wrong while reading this file (${error ?? 'unknown'}).';
+}
+
+/// Something a person has to say, as it is not on the form.
+class ClientQuestion {
+  ClientQuestion(Json j)
+    : name = j['name'],
+      label = j['label'],
+      options = [for (final Json o in j['options']) (value: o['value'], label: o['label'])];
+  final String name;
+  final String label;
+
+  /// Empty if the answer is typed.
+  final List<({String value, String label})> options;
+}
+
+typedef Part = ({String title, List<({String name, String value})> lines});
+
+/// What would go to the client. [parts] is made from [text], so the two cannot differ.
+class ClientRecord {
+  ClientRecord(Json j)
+    : text = j['text'],
+      digest = j['digest'],
+      errors = (j['errors'] as List).cast<String>(),
+      warnings = (j['warnings'] as List).cast<String>(),
+      questions = [for (final q in j['questions']) ClientQuestion(q)],
+      parts = j['text'] == null ? const [] : _parts(jsonDecode(j['text']));
+
+  /// The exact text of the record, or null if none could be made.
+  final String? text;
+  final String? digest;
+
+  /// With any of these, the record cannot be used.
+  final List<String> errors;
+  final List<String> warnings;
+  final List<ClientQuestion> questions;
+  final List<Part> parts;
+
+  static List<Part> _parts(Json record) => [
+    for (final Json row in record['rows'])
+      (
+        title: 'New row in ${row['table']}',
+        lines: [
+          for (final MapEntry(:key, :value) in (row['values'] as Json).entries)
+            (name: key, value: value == null ? '(empty)' : '$value'),
+          for (final MapEntry(:key, :value) in (row['new_id_of'] as Json? ?? const {}).entries)
+            (name: key, value: "(the id the client gives the new row in $value)"),
+        ],
+      ),
+    (
+      title: 'Values without a column of their own',
+      lines: [
+        for (final Json v in record['other_values'])
+          (
+            name: '${v['label'] == '' ? v['key'] : v['label']} (page ${v['page']})',
+            value: '${v['text']}',
+          ),
+      ],
+    ),
+    (
+      title: 'About the form',
+      lines: [
+        for (final key in ['form', 'form_code', 'approved'])
+          (name: key, value: '${record[key] ?? '(empty)'}'),
+      ],
+    ),
+  ];
 }
 
 class Result {

@@ -11,18 +11,25 @@ class ApiError implements Exception {
   final String message;
 }
 
-/// The server on this computer, which also serves this app.
+/// The server on this computer. It also serves this app, except during "flutter run".
 class Api {
   Api([http.Client? client]) : _client = client ?? http.Client();
 
   final http.Client _client;
   static const _ours = {'X-Forms-Manager': '1'};
 
+  /// Where the server is, if it is not where this app came from. Set by tool/flutter_run.py.
+  static const _server = String.fromEnvironment('SERVER');
+
   Uri _uri(String path, [Map<String, String>? query]) =>
-      Uri.base.resolveUri(Uri(path: '/api/$path', queryParameters: query));
+      (_server.isEmpty ? Uri.base : Uri.parse(_server)).resolveUri(
+        Uri(path: '/api/$path', queryParameters: query),
+      );
 
   String pageUrl(String id, int page) => _uri('imports/$id/pages/$page').toString();
   String valuesUrl(String id) => _uri('imports/$id/values.json').toString();
+
+  String recordUrl(String id) => _uri('imports/$id/client-record.json').toString();
 
   Future<List<FormChoice>> forms() async => [
     for (final j in await _send('GET', _uri('forms'))) FormChoice(j),
@@ -49,6 +56,14 @@ class Api {
   Future<Import> approve(Import item, bool approved) =>
       _post('imports/${item.id}/approval', {'form': item.form, 'approved': approved});
 
+  /// The client's record of an approved form. With [save], the digest of a record that was shown,
+  /// it is also kept in a file by the server, if it is still the same.
+  Future<ClientRecord> record(Import item, Map<String, String> answers, {String? save}) async {
+    final data = {'form': item.form, 'answers': answers, 'save': save};
+    final body = utf8.encode(jsonEncode(data));
+    return ClientRecord(await _send('POST', _uri('imports/${item.id}/record'), body));
+  }
+
   Future<Import> _post(String path, Json data) async =>
       Import(await _send('POST', _uri(path), utf8.encode(jsonEncode(data))));
 
@@ -65,6 +80,11 @@ class Api {
       'needs_an_answer' => 'Nothing was read here, so it needs an answer.',
       'reading_changed' => 'This form was read again in the meantime. Open it again.',
       'already_approved' => 'This form is approved. Reopen it to change anything.',
+      'not_approved' => 'This form is not approved any more. Close this and approve it first.',
+      'no_mapping' => 'There is no client mapping for this form.',
+      'record_changed' =>
+        'The record has changed since it was shown. Close this and open it again.',
+      'record_has_errors' => 'The record has errors, so it was not saved.',
       'too_long' => 'That text is too long.',
       _ => 'The reader did not accept that ($why).',
     };

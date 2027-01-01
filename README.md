@@ -97,6 +97,54 @@ The saved JSON is that of `extract`, plus `approved` (when the form was approved
 for each value: `approved`, `corrected`, or null if nobody looked at it by itself. A corrected value keeps
 what was read under `read_as`. Until the form is approved the file name ends in `.draft.values.json`.
 
+### Client records
+
+`forms serve ... --client FOLDER` can also turn an approved form into rows for a client's database.
+Nothing is sent: the record is shown in the app and saved to a file on this computer. The folder holds:
+
+- `columns.json`: the client's columns, as rows of its `information_schema.columns`.
+- `allowed.toml`, if there is one: the only words a column accepts, such as `stage = ["open", "done"]` under
+  `[deals]`.
+- `mappings/FORM.toml`: where each column's value comes from, one file per form, written by hand.
+
+```toml
+[ask.account]                 # Something the form does not say. The app asks for it.
+label = "Account id"
+
+[[stop]]                      # When the form must not be used at all.
+when = { has_rider = true }
+reason = "The rider may change the price."
+
+[[row]]
+table = "deals"
+database_fills = ["id"]       # Defaults of the database that are fine as they are.
+
+[row.columns]
+account_id = { ask = "account" }
+price = { field = "sale_price", same_as = "sale_price_in_words" }
+ends = { empty = true }       # Sent as empty, so that the database does not make one up.
+stage = { fixed = "open", guess = "Not confirmed by the client." }
+
+[[row]]                       # Only if that box is marked.
+name = "Inspection"
+table = "reminders"
+when = { inspection = "inspection__yes" }
+link = { deal_id = "deals" }  # The id the client gives the new row in deals.
+database_fills = ["id"]
+
+[row.columns]
+due = { field = "accepted_on", plus_days = "days_to_inspect" }
+```
+
+`pick = [{ when = {...}, field = "..." }, ...]` takes the one line whose conditions are met. In a
+condition, a set of boxes is compared with a box's key, a single box with true or false, other blanks with
+`"filled"` or `"empty"`, and `"ask.name"` with an answer.
+
+A mapping is checked against the form's map and the client's columns each time it is used. A required value
+that is missing, a value of the wrong kind or not among the allowed words, or two amounts that differ is an error, and a record with
+errors cannot be saved. Guesses, values left empty and defaults the database would fill in are listed as
+things to check. Filled-in values that have no column are all kept under `other_values`.
+
 ## Accuracy
 
 Measured on 16 pages from 10 IRS forms, turned into simulated scans:

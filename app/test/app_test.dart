@@ -1,14 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forms_manager_app/api.dart';
 import 'package:forms_manager_app/app.dart';
+import 'package:forms_manager_app/diff.dart';
 import 'package:forms_manager_app/files.dart';
 import 'package:forms_manager_app/models.dart';
 import 'package:forms_manager_app/page_view.dart';
+import 'package:forms_manager_app/snippet.dart';
 import 'package:forms_manager_app/store.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -94,6 +96,7 @@ final result = {
 class FakeServer {
   final items = <Json>[];
   final forms = <String>[];
+  final records = <Json>[];
 
   late final client = MockClient((r) async {
     if (r.headers['X-Forms-Manager'] != '1') return http.Response('{}', 403);
@@ -128,6 +131,48 @@ class FakeServer {
     if (parts.last == 'approval') {
       item['approved'] = jsonDecode(r.body)['approved'] ? '2027-01-01' : null;
       return ok({...item, 'result': _reviewed(item)});
+    }
+    if (parts.last == 'record') {
+      final Json sent = jsonDecode(r.body);
+      records.add(sent);
+      final Map answers = sent['answers'];
+      final account = answers['account'] ?? '';
+      final text = jsonEncode({
+        'form': 'sale',
+        'form_code': 'XX:SALE (1/30)',
+        'approved': '2027-01-01',
+        'rows': [
+          {
+            'table': 'deals',
+            'values': {'account': account, 'ends': null, 'role': answers['role']},
+          },
+          {
+            'table': 'reminders',
+            'values': {'due': '2027-05-01'},
+            'new_id_of': {'deal_id': 'deals'},
+          },
+        ],
+        'other_values': [
+          {'key': 'remarks', 'label': '', 'page': 3, 'value': 'Two dogs', 'text': 'Two dogs'},
+        ],
+      });
+      return ok({
+        'text': text,
+        'digest': 'digest of $account',
+        'errors': [if (account == '') '“Account” needs an answer.'],
+        'warnings': ['Stage is a guess.'],
+        'questions': [
+          {'name': 'account', 'label': 'Account', 'options': []},
+          {
+            'name': 'role',
+            'label': 'Your role',
+            'options': [
+              {'value': 'seller', 'label': 'Seller'},
+              {'value': 'guest', 'label': 'Guest'},
+            ],
+          },
+        ],
+      });
     }
     if (parts.last == 'review') {
       if (refuse) return http.Response('{"error": "reading_changed"}', 409);
@@ -372,6 +417,251 @@ void main() {
     expect(find.text('Ada Lovelace'), findsOneWidget);
     expect(find.text('Correct'), findsOneWidget); // It is open.
     tester.takeException();
+  });
+
+  testWidgets('shows the client record, and saves only what was shown', (tester) async {
+    for (final size in const [Size(1400, 900), Size(390, 800)]) {
+      await open(tester, size: size);
+      server.items.add({
+        'id': 'i0',
+        'name': 'deal.pdf',
+        'status': 'read',
+        'form': 'sale',
+        'title': 'Sale agreement',
+        'counts': {'check': 0},
+        'has_mapping': true,
+      });
+      await store.start();
+      await store.select('i0');
+      await settle(tester);
+      final wide = size.width > 900;
+      final show = wide ? find.text('Client record') : find.byTooltip('Client record');
+      expect(show, findsNothing); // Not before the form is approved.
+      await store.approveForm(true);
+      await settle(tester);
+      await tester.tap(show);
+      await settle(tester);
+
+      final save = find.widgetWithText(FilledButton, 'Save to a file');
+      bool canSave() => tester.widget<FilledButton>(save).onPressed != null;
+      expect(find.text('“Account” needs an answer.'), findsOneWidget);
+      expect(find.text('Stage is a guess.'), findsOneWidget);
+      expect(find.text('(empty)'), findsWidgets);
+      expect(find.text('remarks (page 3)'), findsOneWidget);
+      expect(find.text('(the id the client gives the new row in deals)'), findsOneWidget);
+      expect(canSave(), isFalse);
+
+      await tester.tap(find.text('Guest'));
+      await settle(tester);
+      await tester.enterText(find.widgetWithText(TextFormField, 'Account'), 'A1');
+      await tester.pump();
+      expect(canSave(), isFalse); // What is shown is still about the older answer.
+      await settle(tester);
+      expect(canSave(), isTrue);
+      expect(server.records.last['answers'], {'role': 'guest', 'account': 'A1'});
+      expect(server.records.every((r) => r['save'] == null), isTrue);
+      expect(files.saved, isEmpty);
+      tester.view.physicalSize = wide ? const Size(390, 800) : const Size(1400, 900);
+      await settle(tester);
+      expect(find.text('A1'), findsWidgets); // Still there in a window of another size.
+      expect(canSave(), isTrue);
+
+      await tester.ensureVisible(find.text('Show the exact text'));
+      await tester.tap(find.text('Show the exact text'));
+      await settle(tester);
+      expect(find.textContaining('"account":"A1"'), findsOneWidget);
+
+      await tester.tap(save);
+      await settle(tester);
+      expect(server.records.last['save'], 'digest of A1');
+      expect(files.saved.single, endsWith('/api/imports/i0/client-record.json'));
+      expect(find.text('Saved.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
+      await settle(tester);
+      tester.takeException();
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('values can be checked with the keyboard', (tester) async {
+    await open(tester);
+    files.next = [file('deal.pdf')];
+    await tester.tap(find.text('Choose PDFs'));
+    await settle(tester);
+    Future<void> press(LogicalKeyboardKey key, [String? character]) async {
+      await tester.sendKeyEvent(key, character: character);
+      await settle(tester);
+    }
+
+    await press(LogicalKeyboardKey.enter);
+    expect(server.decisions, isEmpty); // Nothing is chosen yet.
+    await press(LogicalKeyboardKey.arrowDown);
+    expect(find.byType(Snippet), findsOneWidget);
+    await press(LogicalKeyboardKey.digit1, '1');
+    expect(server.decisions.last, ['sum', 'correct', '1,250']);
+    // On to the choice. It cannot be approved, so Enter opens it instead.
+    await press(LogicalKeyboardKey.enter);
+    expect(server.decisions, hasLength(1));
+    expect(find.widgetWithText(ChoiceChip, 'Dogs'), findsOneWidget);
+    await press(LogicalKeyboardKey.escape);
+    expect(find.widgetWithText(ChoiceChip, 'Dogs'), findsNothing);
+    await press(LogicalKeyboardKey.keyE, 'e');
+    await press(LogicalKeyboardKey.digit2, '2');
+    await press(LogicalKeyboardKey.enter);
+    expect(server.decisions.last, ['pets', 'correct', 'Dogs']);
+    await press(LogicalKeyboardKey.enter);
+    expect(server.decisions.last, ['outside-0', 'approve', null]);
+
+    await tester.tap(find.text('Filled (5)'));
+    await settle(tester);
+    await tester.tap(find.text('Ada Lovelace'));
+    await settle(tester);
+    await press(LogicalKeyboardKey.keyE, 'e');
+    final box = find.widgetWithText(TextField, 'What the page says');
+    expect(tester.widget<TextField>(box).controller!.text, 'Ada Lovelace');
+    await press(LogicalKeyboardKey.digit1, '1'); // Belongs to the text box now.
+    expect(server.decisions, hasLength(3));
+    await tester.enterText(box, 'Ada King');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester);
+    expect(server.decisions.last, ['owner', 'correct', 'Ada King']);
+    tester.takeException();
+  });
+
+  testWidgets('a change that is not saved is kept, and said', (tester) async {
+    await open(tester);
+    files.next = [file('deal.pdf'), file('other.pdf')];
+    await tester.tap(find.text('Choose PDFs'));
+    await settle(tester);
+    Future<void> show(String name) async {
+      await store.select(store.imports.firstWhere((i) => i.name == name).id);
+      await settle(tester);
+      await tester.tap(find.text('Filled (5)'));
+      await settle(tester);
+    }
+
+    await show('deal.pdf');
+    await tester.tap(find.text('Ada Lovelace'));
+    await settle(tester);
+    await tester.tap(find.text('Correct'));
+    await settle(tester);
+    // Opened but not changed, so there is nothing to keep.
+    await tester.tap(find.text('May 1, 2027'));
+    await settle(tester);
+    expect(find.text('Your change is not saved yet.'), findsNothing);
+
+    final box = find.widgetWithText(TextField, 'What the page says');
+    await tester.tap(find.text('Ada Lovelace'));
+    await settle(tester);
+    await tester.tap(find.text('Correct'));
+    await settle(tester);
+    await tester.enterText(box, 'Ada King');
+    await tester.tap(find.text('May 1, 2027'));
+    await settle(tester);
+    expect(find.text('Your change is not saved yet.'), findsOneWidget);
+    await show('other.pdf');
+    expect(find.text('Your change is not saved yet.'), findsNothing);
+    await show('deal.pdf');
+    expect(store.unsaved(store.open!), 1);
+    await tester.tap(find.text('Ada Lovelace'));
+    await settle(tester);
+    expect(tester.widget<TextField>(box).controller!.text, 'Ada King');
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
+    expect(store.unsaved(store.open!), 0);
+    expect(server.decisions, isEmpty);
+    tester.takeException();
+  });
+
+  test('differences between two readings are found', () {
+    String marked(String a, String b) =>
+        [for (final i in differences(a, b).toList()..sort()) a[i]].join();
+    expect(marked('5.105', '5,105'), '.');
+    expect(marked('287. (2). 5', '287, (2), 5'), '..');
+    expect(marked('Ada Lovelace', 'Ada Lovelace'), '');
+    expect(marked('1l0', '110'), 'l');
+    expect(marked('ab', 'axb'), ''); // The other one has more. It is marked there.
+    expect(marked('axb', 'ab'), 'x');
+    expect(marked('', 'a'), '');
+    expect(differences('a' * 900, 'b' * 900), hasLength(900));
+  });
+
+  test('what is shown enlarged covers all of the writing', () {
+    Entry entry(List<List<double>> boxes) => Entry.value({
+      ...value('v', raw: 'x'),
+      'lines': [
+        for (final b in boxes) {'page': 1, 'status': 'read', 'bbox': b},
+      ],
+    });
+    // A short blank gets some of its surroundings, and stays on the page.
+    expect(
+      cuts(
+        entry([
+          [0.95, 0.1, 0.99, 0.12],
+        ]),
+      ).single,
+      within(distance: 1e-9, from: const Rect.fromLTRB(0.74, 0.093, 1, 0.127)),
+    );
+    // One that is not at the edge begins at the left.
+    expect(
+      cuts(
+        entry([
+          [0.3, 0.1, 0.4, 0.12],
+        ]),
+      ).single,
+      within(distance: 1e-9, from: const Rect.fromLTRB(0.29, 0.093, 0.55, 0.127)),
+    );
+    // A long line stays in one piece.
+    expect(
+      cuts(
+        entry([
+          [0.1, 0.1, 0.9, 0.12],
+        ]),
+      ).single,
+      within(distance: 1e-9, from: const Rect.fromLTRB(0.09, 0.093, 0.91, 0.127)),
+    );
+    // Many lines are shown as one block.
+    final block = cuts(
+      entry([
+        for (var i = 0; i < 5; i++) [0.1, 0.1 + i * 0.02, 0.9, 0.12 + i * 0.02],
+      ]),
+    );
+    expect((block.single.top < 0.1, block.single.bottom > 0.2), (true, true));
+  });
+
+  testWidgets('a long line is shown in one piece, and can be moved along', (tester) async {
+    final sideways = ScrollController();
+    addTearDown(sideways.dispose);
+    Future<void> show(List<double> box) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              child: Snippet(
+                key: UniqueKey(),
+                Entry.value({
+                  ...value('v', raw: 'x'),
+                  'lines': [
+                    {'page': 1, 'status': 'read', 'bbox': box},
+                  ],
+                }),
+                'http://127.0.0.1/page.jpg',
+                sideways: sideways,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await show([0.1, 0.1, 0.9, 0.12]);
+    expect(sideways.position.pixels, 0); // From its beginning, with the rest to scroll to.
+    expect(sideways.position.maxScrollExtent, closeTo(400 * 0.82 / 0.5 - 400, 0.01));
+    expect(find.byType(Scrollbar), findsOneWidget);
+    await show([0.1, 0.1, 0.3, 0.12]);
+    expect(sideways.hasClients, false); // All of it is seen at once.
+    tester.takeException(); // There are no pictures in a test.
   });
 
   testWidgets('works in a narrow window', (tester) async {

@@ -1,0 +1,7 @@
+{
+  // In a terminal opened here, "flutter run" also starts the part that reads the forms.
+  // See tool/flutter_run.py. Other Flutter commands are not changed.
+  "terminal.integrated.env.windows": { "PATH": "${workspaceFolder}\\tool;${env:PATH}" },
+  "terminal.integrated.env.linux": { "PATH": "${workspaceFolder}/tool:${env:PATH}" },
+  "terminal.integrated.env.osx": { "PATH": "${workspaceFolder}/tool:${env:PATH}" }
+}

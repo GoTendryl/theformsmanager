@@ -3,6 +3,9 @@
 import http.client
 import json
 import shutil
+import socket
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -53,7 +56,7 @@ def running(folders, tmp_path):
             data = json.loads(data)
         return answer.status, data
 
-    call.imports = imports
+    call.imports, call.server = imports, server
     yield call
     server.shutdown()
     server.server_close()
@@ -104,7 +107,7 @@ def test_import_read_and_delete(running, folders):
     for value in item["result"]["values"]:
         assert value.pop("suggestions") == []  # For the app only.
     assert running("GET", f"{path}/values.json")[1] == item["result"]
-    assert running("GET", f"{path}/pages/2")[1].startswith(b"\x89PNG")
+    assert running("GET", f"{path}/pages/2")[1].startswith(b"\xff\xd8\xff")
     assert [running("GET", f"{path}/pages/{n}")[0] for n in ("0", "3", "x")] == [404] * 3
     assert "result" not in running("GET", "/api/imports")[1][0]
 
@@ -162,3 +165,56 @@ def test_restart(running, folders):
         again = app.Imports(folder, app._library, pool)
     assert {i["id"]: i["status"] for i in again.all()} == {done: "read", "a" * 32: "read"}
     assert not gone.exists()
+
+
+def test_only_one_other_address_may_use_it(running):
+    """That is where "flutter run" serves the app. Without it, none may."""
+
+    def ask(method, origin):
+        link = http.client.HTTPConnection("127.0.0.1", running.server.server_port, timeout=60)
+        link.request(method, "/api/imports", headers={"Origin": origin})
+        answer = link.getresponse()
+        answer.read()
+        link.close()
+        return answer.status, answer.headers["Access-Control-Allow-Origin"]
+
+    ours, other = "http://localhost:8766", "http://localhost:8767"
+    assert ask("GET", ours) == (200, None)  # The browser keeps this from the page.
+    assert ask("OPTIONS", ours) == (403, None)
+    running.server.also_from = ours
+    assert ask("GET", ours) == ask("OPTIONS", ours) == (200, ours)
+    assert ask("GET", other) == (200, None)
+    assert ask("OPTIONS", other) == (403, None)
+
+
+def test_reads_and_stops_when_started_by_flutter_run(folders, tmp_path):
+    """Started as tool/flutter_run.py does it, with a real process that reads the forms."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    command = [sys.executable, "-c", "from formsmanager.cli import app; app()", "serve"]
+    command += [str(folders / "maps"), str(folders / "blanks"), "--data", str(tmp_path / "data")]
+    command += ["--port", str(port), "--flutter-run", "http://localhost:8766"]
+    server = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+
+    def call(method, path, body=None):
+        link = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        link.request(method, path, body, OURS)
+        answer = link.getresponse()
+        data = json.loads(answer.read())
+        link.close()
+        return answer.status, data
+
+    try:
+        for _ in range(240):
+            try:
+                call("GET", "/api/forms")
+                break
+            except OSError:
+                time.sleep(0.25)
+        _, item = call("POST", "/api/imports?name=a.pdf", (folders / "done.pdf").read_bytes())
+        assert finished(call, item["id"])["status"] == "read"
+        server.stdin.close()
+        assert server.wait(30) == 0
+    finally:
+        server.kill()
